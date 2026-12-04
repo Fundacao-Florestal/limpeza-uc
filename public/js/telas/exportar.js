@@ -47,7 +47,7 @@ function expPreview(){
 function vExpRefresh(){const m=$("#main");vExp(m)}
 function vExp(m){
   expInit();const e=S.exp,fin=soPerfil("final"),est=e.lvl==="est";
-  m.innerHTML=`<div class="bar"><h2 style="font-size:20px">Exportar para Excel</h2><span class="sp"></span><span class="note" style="margin:0">Atalhos:</span><button class="btn sm" data-epre="ger">Resumo por Gerência</button><button class="btn sm" data-epre="uc">Resumo por UC</button><button class="btn sm" data-epre="est">Tudo por estrutura</button><button class="btn sm" data-epre="anexo">Modelo Anexo II (por UC)</button></div>
+  m.innerHTML=`<div class="bar"><h2 style="font-size:20px">Exportar para Excel</h2><span class="sp"></span><span class="note" style="margin:0">Atalhos:</span><button class="btn sm" data-epre="ger">Resumo por Gerência</button><button class="btn sm" data-epre="uc">Resumo por UC</button><button class="btn sm" data-epre="est">Tudo por estrutura</button><button class="btn sm" data-epre="anexo">Modelo Anexo II (por UC)</button><button class="btn pri sm" data-act="xlsxall" title="Uma planilha com resumo por Gerência, resumo por UC, todas as estruturas com todos os campos e os valores por serviço">Excel consolidado (tudo)</button></div>
   <div>
    <section class="sec"><h2>1. Nível da tabela</h2><p class="sub">Cada linha representa:</p><div class="seg" role="group" aria-label="Nível">${[["est","Estrutura"],["uc","UC"],["ger","Gerência"]].map(([k,t])=>`<button type="button" data-elvl="${k}" aria-pressed="${e.lvl===k}">${t}</button>`).join("")}</div>
     <p class="note" style="margin-bottom:0">${est?"Uma linha por estrutura, com os valores do diagnóstico.":"Valores somados (quantidades) ou em média (dias, horas, IUP, IPS, IHOS) por "+(e.lvl==="uc"?"UC":"Gerência")+"."}</p></section>
@@ -95,4 +95,50 @@ async function exportCsv(){
   const csv="﻿"+cols.join(";")+"\n"+filtered().map(x=>cols.map(k=>q(k==="AreaExterna"?areaExt(x):x[k])).join(";")).join("\n");
   try{downloadFile("diagnostico_limpeza_uc_"+new Date().toISOString().slice(0,10)+".csv",csv,"text/csv;charset=utf-8");toast("Arquivo salvo.")}
   catch(e){if(e&&e.code==="declined")return;toast("Exportação indisponível nesta visualização.")}
+}
+
+/* Excel consolidado: tudo o que a pessoa enxerga, em qualquer situação, numa planilha só.
+   Abas: Resumo por Gerência, Resumo por UC, Estruturas (todos os campos), Valores por serviço e Critérios.
+   Não usa os filtros da tela. */
+function consolidadoDados(){
+  const rows=S.recs.filter(x=>inScope(x)&&!(S.hideDemo&&x.Exemplo)).sort((a,b)=>(a.Gerencia+a.UC+a.Estrutura).localeCompare(b.Gerencia+b.UC+b.Estrutura));
+  const num=v=>typeof v==="number"&&isFinite(v)?rnd(v):null;
+  const vr=new Map(rows.map(x=>[x.ID,valorRec(x)]));
+  const tot=a=>{const v=a.map(x=>vr.get(x.ID)).filter(Boolean);return[num(a.reduce((s,x)=>s+(Number(x.AreaInterna)||0),0)),num(a.reduce((s,x)=>s+(areaExt(x)||0),0)),num(a.reduce((s,x)=>s+(Number(x.A_varr)||0),0)),v.length?num(v.reduce((s,y)=>s+(y.total||0),0)):null,v.length?num(v.reduce((s,y)=>s+(y.eq||0),0)):null]};
+  const porSt=a=>STATUS.map(s=>a.filter(x=>x.Status===s).length);
+  const cabTot=["Área interna (m²)","Área externa (m²)","Varrição (m²)","Valor de referência (R$/mês)","Equipe estimada (postos)"];
+  const grp=(key)=>{const m=new Map();rows.forEach(x=>{const k=x[key]||"(sem valor)";if(!m.has(k))m.set(k,[]);m.get(k).push(x)});return m};
+  const gm=grp("Gerencia");
+  const ger=[["Gerência","Nome","UCs no cadastro","UCs com diagnóstico","Estruturas",...STATUS.map(sl),...cabTot],
+    ...[...gm].sort((a,b)=>a[0].localeCompare(b[0])).map(([g,a])=>[g,GER_NOMES[g]||"",UCS.filter(u=>u[2]===g).length,new Set(a.map(x=>x.UC)).size,a.length,...porSt(a),...tot(a)])];
+  if(rows.length)ger.push(["Total","",UCS.length,new Set(rows.map(x=>x.UC)).size,rows.length,...porSt(rows),...tot(rows)]);
+  const um=grp("UC");
+  const uc=[["Gerência","UC","Categoria","Estruturas",...STATUS.map(sl),...cabTot],
+    ...[...um].sort((a,b)=>(a[1][0].Gerencia+a[0]).localeCompare(b[1][0].Gerencia+b[0])).map(([u,a])=>[a[0].Gerencia,u,a[0].Categoria||"",a.length,...porSt(a),...tot(a)])];
+  const rot=k=>{const b=LBL[k]||(ITEMS.find(i=>"A_"+i[0]===k)||[,k])[1];return ITENS.includes(k)||k==="AreaSanitaria"||k==="A_vidro"?b+" (m²)":b};
+  const RESL={IUP:"IUP",FaixaIUP:"Faixa do IUP",IPS:"IPS",ClasseSan:"Classe sanitária",IH:"IH",IR:"IR",IHOS:"IHOS",FrequenciaExterna:"Frequência externa",FatorExterno:"Fator externo",Modalidade:"Modalidade indicada",Compartilhamento:"Compartilhamento",CargaTecnica:"Carga técnica"};
+  const fmtCampo=(x,k)=>{const v=k==="AreaExterna"?areaExt(x):x[k];if(v==null||v==="")return null;
+    if(FLAGS.includes(k))return Number(v)===1?"Sim":Number(v)===0?"Não":v;
+    if(k==="VidroFreq")return {1:"Trimestral",2:"Semestral"}[v]||v;
+    return typeof v==="number"?num(v):v};
+  const campos=[...NUM.filter(k=>!["AreaInterna","AreaExterna"].includes(k)),...ITENS];
+  const est=[["ID","Gerência","UC","Categoria","Estrutura","Uso principal","Situação","Motivo da devolução","Responsável","Contato","Preenchido por","Atualizado em","Área interna (m²)","Área externa (m²)",...campos.map(rot),...RES.map(k=>RESL[k]||k),"Valor de referência (R$/mês)","Equipe estimada (postos)","Horas por mês","Tabela CadTerc","Observações"],
+    ...rows.map(x=>{const v=vr.get(x.ID);return[x.ID,x.Gerencia,x.UC,x.Categoria||"",x.Estrutura,x.Tipo||"",sl(x.Status),x.Status==="Devolvido"||x.MotivoDevolucao?x.MotivoDevolucao||"":"",x.Responsavel||"",x.Contato||"",who(x.CriadoPor),x.AtualizadoEm?fdt(x.AtualizadoEm):"",num(Number(x.AreaInterna)),num(areaExt(x)),...campos.map(k=>fmtCampo(x,k)),...RES.map(k=>typeof x[k]==="number"?num(x[k]):(x[k]??"")),v?num(v.total):null,v?num(v.eq):null,v?num(v.hm):null,v?(v.semUso?"Sem uso":v.tabela==="pequena"?"Pequenas áreas":"Geral"):"",x.Observacoes||""]})];
+  const val=[["Gerência","UC","Estrutura","Situação","Serviço (CadTerc)","Quantidade","Unidade","Preço unitário (R$)","Valor (R$/mês)","Equipe estimada (postos)","Horas por mês"]];
+  rows.forEach(x=>{const v=vr.get(x.ID);if(v)v.linhas.forEach(l=>val.push([x.Gerencia,x.UC,x.Estrutura,sl(x.Status),l.r,l.uni==="posto"?1:num(l.a),l.uni,num(l.pr),num(l.t),num(l.eq),num(l.hm)]))});
+  return{rows,ger,uc,est,val};
+}
+async function exportConsolidado(){
+  const d=consolidadoDados();if(!d.rows.length){toast("Não há diagnósticos para exportar.");return}
+  let X;try{X=await loadXlsx()}catch{toast("Biblioteca de Excel indisponível. Tente de novo em instantes.");return}
+  const wb=X.utils.book_new();
+  const aba=(nome,aoa)=>{const ws=X.utils.aoa_to_sheet(aoa);const h=aoa[0];
+    ws["!cols"]=h.map((c,i)=>({wch:Math.min(45,Math.max(9,String(c).length+2,...aoa.slice(1,80).map(r=>String(r[i]??"").length+2)))}));
+    if(aoa.length>1)ws["!autofilter"]={ref:X.utils.encode_range({s:{r:0,c:0},e:{r:aoa.length-1,c:h.length-1}})};
+    h.forEach((c,i)=>{if(/R\$/.test(c))for(let r=1;r<aoa.length;r++){const cell=ws[X.utils.encode_cell({r,c:i})];if(cell&&cell.t==="n")cell.z="#,##0.00"}});
+    X.utils.book_append_sheet(wb,ws,nome)};
+  aba("Resumo por Gerência",d.ger);aba("Resumo por UC",d.uc);aba("Estruturas",d.est);aba("Valores por serviço",d.val);
+  X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet([["Limpeza das UCs · Excel consolidado"],["Gerado em",new Date().toLocaleString("pt-BR")],["Gerado por",S.me.name||S.me.email||""],["Perfil",nomesPerfis()],["Conteúdo","Todos os diagnósticos que este perfil enxerga, em qualquer situação"+(S.hideDemo?", sem os exemplos":"")],["Estruturas",d.rows.length],["UCs",new Set(d.rows.map(x=>x.UC)).size],["Valores","Referência CadTerc "+((S.val&&S.val.Versao)||"")+". Rascunhos e devolvidos não têm valor calculado."],["Versão da regra",S.params&&S.params.VersaoRegra||""]]),"Critérios");
+  const out=X.write(wb,{bookType:"xlsx",type:"array"});
+  await saveFile("limpeza_uc_consolidado_"+new Date().toISOString().slice(0,10)+".xlsx",new Blob([out],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
 }
