@@ -3,6 +3,7 @@
 Uso: python3 test/interface/teste_interface.py . [pasta-das-capturas]  (requer: pip install playwright && playwright install chromium)
 """
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -29,12 +30,18 @@ def check(name, cond):
 TIPOS = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 
 
+# SheetJS local para testar o Excel (opcional): XLSX_JS=/caminho/xlsx.full.min.js
+XLSX_JS = pathlib.Path(os.environ["XLSX_JS"]) if os.environ.get("XLSX_JS") else None
+
+
 def route(r):
     u = r.request.url
     if "firebase-app-compat" in u:
         r.fulfill(body=MOCK, content_type="application/javascript")
     elif "gstatic.com/firebasejs" in u:
         r.fulfill(body="", content_type="application/javascript")
+    elif "cdnjs.cloudflare.com/ajax/libs/xlsx" in u and XLSX_JS and XLSX_JS.is_file():
+        r.fulfill(body=XLSX_JS.read_text(encoding="utf-8"), content_type="application/javascript")
     elif "fonts." in u:
         r.fulfill(body="", content_type="text/css")
     elif u.startswith("http://app.test/"):
@@ -338,6 +345,28 @@ with sync_playwright() as p:
     check("link de estrutura funciona depois do login", page.evaluate("S.view") == "reg" and page.evaluate("$('#dlg').open"))
     page.keyboard.press("Escape")
     page.wait_for_timeout(200)
+
+    # Excel consolidado: todas as abas, todas as situações
+    if XLSX_JS and XLSX_JS.is_file():
+        import openpyxl
+        page.evaluate("go('exp')")
+        page.wait_for_timeout(300)
+        with page.expect_download() as dl:
+            page.click('[data-act="xlsxall"]')
+        arq = SHOTS / "consolidado.xlsx"
+        dl.value.save_as(str(arq))
+        wb = openpyxl.load_workbook(arq)
+        check("Excel consolidado tem as cinco abas", wb.sheetnames == ["Resumo por Gerência", "Resumo por UC", "Estruturas", "Valores por serviço", "Critérios"])
+        est = list(wb["Estruturas"].values)
+        n = page.evaluate("S.recs.filter(x=>inScope(x)).length")
+        check("aba Estruturas tem todas as estruturas, de qualquer situação", len(est) - 1 == n and len({r[6] for r in est[1:]}) >= 2)
+        check("aba Estruturas traz todos os campos do formulário", all(c in est[0] for c in ["Varrição de passeios e arruamentos (m²)", "Vasos sanitários", "Área de vidros externos (m²)", "IUP", "Valor de referência (R$/mês)", "Responsável"]))
+        ger = list(wb["Resumo por Gerência"].values)
+        check("resumo por Gerência fecha com o total", ger[-1][0] == "Total" and ger[-1][4] == n)
+        nl = page.evaluate("S.recs.filter(x=>inScope(x)).reduce((s,x)=>{const v=valorRec(x);return s+(v?v.linhas.length:0)},0)")
+        check("valores por serviço: uma linha por serviço de cada estrutura", wb["Valores por serviço"].max_row - 1 == nl)
+    else:
+        print("aviso  Excel consolidado não testado: defina XLSX_JS com o caminho do xlsx.full.min.js")
 
     # Revogar com exclusão dos preenchimentos, e excluir um preenchimento avulso
     page.on("dialog", lambda d: d.accept())

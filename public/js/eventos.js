@@ -56,6 +56,7 @@ document.addEventListener("click",e=>{
   else if(a==="aprovar")aprovarPedido(t.dataset.uid);
   else if(a==="copiarmsg"){const m=$("#rqMsg");try{navigator.clipboard.writeText(m.value).then(()=>toast("Mensagem copiada."),()=>{m.select();toast("Selecione e copie a mensagem.")})}catch{m.select();toast("Selecione e copie a mensagem.")}}
   else if(a==="xlsx")exportXlsx();
+  else if(a==="xlsxall")exportConsolidado();
   else if(a==="ecsv")exportExpCsv();
   else if(a==="padrao"){Object.keys(PLBL).forEach(k=>$("#p_"+k).value=DEF[k]);$("#p_VersaoRegra").value=DEF.VersaoRegra}
 });
